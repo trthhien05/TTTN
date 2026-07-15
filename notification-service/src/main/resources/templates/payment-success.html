@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org">
+<head>
+    <meta charset="UTF-8">
+    <title>Payment Success</title>
+    <style>
+        body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; line-height: 1.6; color: #333; margin: 0; padding: 0; background-color: #f4f4f7; }
+        .container { max-width: 600px; margin: 20px auto; background: #ffffff; border-radius: 12px; overflow: hidden; box-shadow: 0 4px 10px rgba(0,0,0,0.05); }
+        .header { background: #000000; padding: 30px; text-align: center; }
+        .header h1 { color: #ffffff; margin: 0; font-size: 24px; letter-spacing: 2px; }
+        .content { padding: 40px; }
+        .success-icon { text-align: center; color: #10b981; font-size: 48px; margin-bottom: 20px; }
+        .order-details { background: #f9fafb; padding: 20px; border-radius: 8px; margin: 20px 0; border: 1px solid #e5e7eb; }
+        .order-row { display: flex; justify-content: space-between; margin-bottom: 10px; border-bottom: 1px solid #eee; padding-bottom: 10px; }
+        .order-row:last-child { border-bottom: none; }
+        .label { font-weight: 600; color: #666; }
+        .value { font-weight: 700; color: #111; }
+        .footer { text-align: center; padding: 20px; font-size: 12px; color: #999; background: #f9fafb; }
+        .btn { display: inline-block; padding: 12px 24px; background: #10b981; color: #fff; text-decoration: none; border-radius: 6px; font-weight: 700; margin-top: 20px; }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <div class="header">
+            <h1>KYUBEE</h1>
+        </div>
+        <div class="content">
+            <div class="success-icon">✔</div>
+            <h2 style="text-align: center; margin-top: 0;">Thanh toán thành công!</h2>
+            <p>Chào bạn,</p>
+            <p>Cảm ơn bạn đã mua sắm tại <strong>Kyubee Shop</strong>. Giao dịch của bạn đã được xác nhận thành công.</p>
+            
+            <div class="order-details">
+                <div class="order-row">
+                    <span class="label">Mã đơn hàng:</span>
+                    <span class="value" th:text="${'#' + orderId}">#12345</span>
+                </div>
+                <div class="order-row">
+                    <span class="label">Mã giao dịch:</span>
+                    <span class="value" th:text="${transId}">TRANS123</span>
+                </div>
+                <div class="order-row">
+                    <span class="label">Số tiền:</span>
+                    <span class="value" th:text="${amount + ' VNĐ'}">500,000 VNĐ</span>
+                </div>
+                <div class="order-row">
+                    <span class="label">Phương thức:</span>
+                    <span class="value" th:text="${paymentMethod}">MoMo</span>
+                </div>
+            </div>
+
+            <p style="text-align: center;">
+                <a href="http://localhost:3000/account/orders" class="btn">Theo dõi đơn hàng</a>
+            </p>
+            
+            <p style="font-size: 14px; color: #666; margin-top: 30px;">
+                Nếu bạn có bất kỳ câu hỏi nào, vui lòng liên hệ với đội ngũ hỗ trợ của chúng tôi tại <a href="mailto:support@kyubee.vn">support@kyubee.vn</a>.
+            </p>
+        </div>
+        <div class="footer">
+            &copy; 2026 Kyubee Microservices Store. All rights reserved.
+        </div>
+    </div>
+</body>
+</html>

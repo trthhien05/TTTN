@@ -1,0 +1,467 @@
+x-common-env: &common-env
+  EUREKA_CLIENT_SERVICEURL_DEFAULTZONE: http://eureka-server:8761/eureka
+  MANAGEMENT_ZIPKIN_TRACING_ENDPOINT: http://zipkin:9411/api/v2/spans
+  SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+  SPRING_SECURITY_OAUTH2_RESOURCESERVER_JWT_ISSUER_URI: http://keycloak:8080/realms/e-commerce
+  SPRING_DATASOURCE_USERNAME: root
+  SPRING_DATASOURCE_PASSWORD: root
+
+services:
+  # ----------------------------------------
+  # Infrastructure: Databases & Cache
+  # ----------------------------------------
+  mysql-db:
+    image: mysql:8.0
+    container_name: mysql-db
+    restart: always
+    environment:
+      MYSQL_ROOT_PASSWORD: root
+    ports:
+      - "3307:3306"
+    volumes:
+      - mysql_data:/var/lib/mysql
+      - ./mysql-init:/docker-entrypoint-initdb.d
+    networks:
+      - ecom-network
+    healthcheck:
+      test: ["CMD", "mysqladmin" ,"ping", "-h", "localhost"]
+      timeout: 20s
+      retries: 10
+
+
+  redis:
+    image: redis:alpine
+    container_name: redis
+    ports:
+      - "6379:6379"
+    networks:
+      - ecom-network
+
+  elasticsearch:
+    image: docker.elastic.co/elasticsearch/elasticsearch:8.11.1
+    container_name: elasticsearch
+    environment:
+      - discovery.type=single-node
+      - xpack.security.enabled=false
+      - "ES_JAVA_OPTS=-Xms256m -Xmx256m"
+    ports:
+      - "9200:9200"
+      - "9300:9300"
+    networks:
+      - ecom-network
+    healthcheck:
+      test: ["CMD-SHELL", "curl -s http://localhost:9200 >/dev/null || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+
+  kibana:
+    image: docker.elastic.co/kibana/kibana:8.11.1
+    container_name: kibana
+    ports:
+      - "5601:5601"
+    environment:
+      - ELASTICSEARCH_HOSTS=http://elasticsearch:9200
+    depends_on:
+      elasticsearch:
+        condition: service_healthy
+    networks:
+      - ecom-network
+
+  # ----------------------------------------
+  # Security (Keycloak)
+  # ----------------------------------------
+  keycloak:
+    image: quay.io/keycloak/keycloak:24.0.1
+    container_name: keycloak
+    environment:
+      - KEYCLOAK_ADMIN=admin
+      - KEYCLOAK_ADMIN_PASSWORD=admin
+      - KC_HEALTH_ENABLED=true
+    command: start-dev
+    ports:
+      - "8180:8080"
+    networks:
+      - ecom-network
+    healthcheck:
+      test: ["CMD-SHELL", "exec 3<>/dev/tcp/127.0.0.1/8080"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+
+  # ----------------------------------------
+  # Service Discovery
+  # ----------------------------------------
+  eureka-server:
+    build:
+      context: .
+      dockerfile: ./eureka-server/Dockerfile
+    container_name: eureka-server
+    ports:
+      - "8761:8761"
+    networks:
+      - ecom-network
+    healthcheck:
+      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost:8761/actuator/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+
+  # ----------------------------------------
+  # Microservices
+  # ----------------------------------------
+  user-service:
+    build:
+      context: .
+      dockerfile: ./user-service/Dockerfile
+    container_name: user-service
+    mem_limit: 512m
+    depends_on:
+      mysql-db:
+        condition: service_healthy
+      eureka-server:
+        condition: service_healthy
+      keycloak:
+        condition: service_healthy
+    environment:
+      <<: *common-env
+      SPRING_DATASOURCE_URL: jdbc:mysql://mysql-db:3306/users
+    networks:
+      - ecom-network
+
+  product-catalog-service:
+    build:
+      context: .
+      dockerfile: ./product-catalog-service/Dockerfile
+    container_name: product-catalog-service
+    mem_limit: 512m
+    depends_on:
+      mysql-db:
+        condition: service_healthy
+      eureka-server:
+        condition: service_healthy
+      keycloak:
+        condition: service_healthy
+    environment:
+      <<: *common-env
+      SPRING_DATASOURCE_URL: jdbc:mysql://mysql-db:3306/product_catalog
+      APP_UPLOAD_PATH: /app/uploads/
+      APP_GATEWAY_URL: http://localhost:8900
+      SPRING_DATA_REDIS_HOST: redis
+    volumes:
+      - catalog_uploads:/app/uploads
+    networks:
+      - ecom-network
+
+  brand-service:
+    build:
+      context: .
+      dockerfile: ./brand-service/Dockerfile
+    container_name: brand-service
+    mem_limit: 512m
+    depends_on:
+      mysql-db:
+        condition: service_healthy
+      eureka-server:
+        condition: service_healthy
+      keycloak:
+        condition: service_healthy
+    environment:
+      <<: *common-env
+      SPRING_DATASOURCE_URL: jdbc:mysql://mysql-db:3306/brand_service
+    networks:
+      - ecom-network
+
+  category-service:
+    build:
+      context: .
+      dockerfile: ./category-service/Dockerfile
+    container_name: category-service
+    mem_limit: 512m
+    depends_on:
+      mysql-db:
+        condition: service_healthy
+      eureka-server:
+        condition: service_healthy
+      keycloak:
+        condition: service_healthy
+    environment:
+      <<: *common-env
+      SPRING_DATASOURCE_URL: jdbc:mysql://mysql-db:3306/category_service
+    networks:
+      - ecom-network
+
+  order-service:
+    build:
+      context: .
+      dockerfile: ./order-service/Dockerfile
+    container_name: order-service
+    mem_limit: 512m
+    depends_on:
+      mysql-db:
+        condition: service_healthy
+      eureka-server:
+        condition: service_healthy
+      keycloak:
+        condition: service_healthy
+      redis:
+        condition: service_started
+    environment:
+      <<: *common-env
+      SPRING_DATASOURCE_URL: jdbc:mysql://mysql-db:3306/orders
+      SPRING_DATA_REDIS_HOST: redis
+    networks:
+      - ecom-network
+
+  audit-service:
+    build:
+      context: .
+      dockerfile: ./audit-service/Dockerfile
+    container_name: audit-service
+    mem_limit: 512m
+    depends_on:
+      eureka-server:
+        condition: service_healthy
+      keycloak:
+        condition: service_healthy
+    environment:
+      <<: *common-env
+      SPRING_DATA_MONGODB_URI: ${MONGODB_URI}
+    networks:
+      - ecom-network
+
+  product-recommendation-service:
+    build:
+      context: .
+      dockerfile: ./product-recommendation-service/Dockerfile
+    container_name: product-recommendation-service
+    mem_limit: 512m
+    depends_on:
+      mysql-db:
+        condition: service_healthy
+      eureka-server:
+        condition: service_healthy
+      keycloak:
+        condition: service_healthy
+    environment:
+      <<: *common-env
+      SPRING_DATASOURCE_URL: jdbc:mysql://mysql-db:3306/recommendation
+    networks:
+      - ecom-network
+
+  analytics-service:
+    build:
+      context: .
+      dockerfile: ./analytics-service/Dockerfile
+    container_name: analytics-service
+    mem_limit: 512m
+    depends_on:
+      mysql-db:
+        condition: service_healthy
+      eureka-server:
+        condition: service_healthy
+      kafka:
+        condition: service_started
+    environment:
+      <<: *common-env
+      SPRING_DATASOURCE_URL: jdbc:mysql://mysql-db:3306/analytics_db
+    networks:
+      - ecom-network
+
+  campaign-service:
+    build:
+      context: .
+      dockerfile: ./campaign-service/Dockerfile
+    container_name: campaign-service
+    mem_limit: 512m
+    depends_on:
+      mysql-db:
+        condition: service_healthy
+      eureka-server:
+        condition: service_healthy
+      redis:
+        condition: service_started
+    environment:
+      <<: *common-env
+      SPRING_DATASOURCE_URL: jdbc:mysql://mysql-db:3306/campaign_db
+      SPRING_DATA_REDIS_HOST: redis
+    networks:
+      - ecom-network
+
+  wishlist-service:
+    build:
+      context: .
+      dockerfile: ./wishlist-service/Dockerfile
+    container_name: wishlist-service
+    mem_limit: 512m
+    depends_on:
+      mysql-db:
+        condition: service_healthy
+      eureka-server:
+        condition: service_healthy
+    environment:
+      <<: *common-env
+      SPRING_DATASOURCE_URL: jdbc:mysql://mysql-db:3306/wishlist_db
+    networks:
+      - ecom-network
+
+  payment-service:
+    build:
+      context: .
+      dockerfile: ./payment-service/Dockerfile
+    container_name: payment-service
+    mem_limit: 512m
+    depends_on:
+      mysql-db:
+        condition: service_healthy
+      eureka-server:
+        condition: service_healthy
+    environment:
+      <<: *common-env
+      SPRING_DATASOURCE_URL: jdbc:mysql://mysql-db:3306/payments
+    networks:
+      - ecom-network
+
+  shipping-service:
+    build:
+      context: .
+      dockerfile: ./shipping-service/Dockerfile
+    container_name: shipping-service
+    mem_limit: 512m
+    depends_on:
+      mysql-db:
+        condition: service_healthy
+      eureka-server:
+        condition: service_healthy
+      keycloak:
+        condition: service_healthy
+    environment:
+      <<: *common-env
+      SPRING_DATASOURCE_URL: jdbc:mysql://mysql-db:3306/shipping
+      SPRING_DATASOURCE_USERNAME: root
+      SPRING_DATASOURCE_PASSWORD: root
+    networks:
+      - ecom-network
+
+  # ----------------------------------------
+  # API Gateway
+  # ----------------------------------------
+  api-gateway:
+    build:
+      context: .
+      dockerfile: ./api-gateway/Dockerfile
+    container_name: api-gateway
+    ports:
+      - "8900:8900"
+    mem_limit: 512m
+    depends_on:
+      eureka-server:
+        condition: service_healthy
+      keycloak:
+        condition: service_healthy
+      redis:
+        condition: service_started
+    environment:
+      <<: *common-env
+      SPRING_DATA_REDIS_HOST: redis
+    networks:
+      - ecom-network
+
+  # ----------------------------------------
+  # Frontend
+  # ----------------------------------------
+  admin-dashboard:
+    build: ./admin-dashboard
+    container_name: admin-dashboard
+    ports:
+      - "3000:80"
+    depends_on:
+      - api-gateway
+    networks:
+      - ecom-network
+
+  client-frontend:
+    build: ./client-frontend
+    container_name: client-frontend
+    ports:
+      - "3001:3001"
+    depends_on:
+      - api-gateway
+    networks:
+      - ecom-network
+
+  notification-service:
+    build:
+      context: .
+      dockerfile: ./notification-service/Dockerfile
+    container_name: notification-service
+    mem_limit: 512m
+    depends_on:
+      eureka-server:
+        condition: service_healthy
+      kafka:
+        condition: service_started
+    environment:
+      <<: *common-env
+    networks:
+      - ecom-network
+
+  blog-service:
+    build:
+      context: .
+      dockerfile: ./blog-service/Dockerfile
+    container_name: blog-service
+    mem_limit: 512m
+    depends_on:
+      mysql-db:
+        condition: service_healthy
+      eureka-server:
+        condition: service_healthy
+    environment:
+      <<: *common-env
+      SPRING_DATASOURCE_URL: jdbc:mysql://mysql-db:3306/blog_db
+    networks:
+      - ecom-network
+
+  # ----------------------------------------
+  # Message Broker (Kafka & Zookeeper)
+  # ----------------------------------------
+  zookeeper:
+    image: confluentinc/cp-zookeeper:7.5.0
+    container_name: zookeeper
+    environment:
+      ZOOKEEPER_CLIENT_PORT: 2181
+    networks:
+      - ecom-network
+
+  kafka:
+    image: confluentinc/cp-kafka:7.5.0
+    container_name: kafka
+    depends_on:
+      - zookeeper
+    ports:
+      - "29092:29092"
+    environment:
+      KAFKA_BROKER_ID: 1
+      KAFKA_ZOOKEEPER_CONNECT: zookeeper:2181
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092,PLAINTEXT_HOST://localhost:29092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,PLAINTEXT_HOST:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+    networks:
+      - ecom-network
+
+  zipkin:
+    image: openzipkin/zipkin:3.0.4
+    container_name: zipkin
+    ports:
+      - "9411:9411"
+    networks:
+      - ecom-network
+
+volumes:
+  mysql_data:
+  catalog_uploads:
+
+networks:
+  ecom-network:
+    driver: bridge
